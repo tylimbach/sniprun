@@ -101,6 +101,13 @@ pub fn display(
     nvim: Arc<Mutex<Neovim>>,
     data: &mut DataHolder,
 ) {
+    // Always stop the spinner first, regardless of which display path is taken
+    // or whether output is empty. This is the single entry point for all results.
+    let _ = nvim
+        .lock()
+        .unwrap()
+        .command("lua require'sniprun.display'.spinner_stop()");
+
     if data.sniprun_namespace_id_cache.is_none() {
         let namespace_id = nvim.lock().unwrap().create_namespace("sniprun").unwrap();
         data.sniprun_namespace_id_cache = Some(namespace_id);

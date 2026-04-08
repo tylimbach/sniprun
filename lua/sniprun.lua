@@ -212,9 +212,14 @@ function M.notify(method, ...)
     end
 end
 
+function M.start_spinner()
+    require("sniprun.display").spinner_start()
+end
+
 function M.run(mode)
     local range_begin, range_end = M.get_range(mode)
     M.config_values["sniprun_root_dir"] = M.config_values.sniprun_path
+    M.start_spinner()
     M.notify("run", range_begin, range_end, M.config_values, vim.g.sniprun_cli_args or "")
 end
 

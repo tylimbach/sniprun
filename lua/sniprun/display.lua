@@ -9,14 +9,86 @@ M.borders = "single"
 
 local NAMESPACE = "sniprun"
 
+-- ---------------------------------------------------------------------------
+-- Spinner state  (persistent notification via MiniNotify)
+-- ---------------------------------------------------------------------------
+M.spinner = {
+    timer = nil,
+    notif_id = nil,
+}
+local SPINNER_FRAMES = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+
+local function get_ns()
+    return vim.api.nvim_create_namespace(NAMESPACE)
+end
+
+--- Check whether MiniNotify is loaded and usable.
+local function has_mini_notify()
+    return type(MiniNotify) == "table" and MiniNotify.add ~= nil
+end
+
+--- Format elapsed seconds into a compact string (e.g. "1.2s", "14.0s").
+local function fmt_elapsed(seconds)
+    if seconds < 10 then
+        return string.format("%.1fs", seconds)
+    end
+    return string.format("%.0fs", seconds)
+end
+
+-- Start a persistent notification spinner.
+-- The notification stays visible until spinner_stop() is called.
+function M.spinner_start()
+    M.spinner_stop()
+
+    if not has_mini_notify() then
+        return
+    end
+
+    local frame_idx = 1
+    local start = vim.uv.hrtime()
+
+    local notif_id = MiniNotify.add(SPINNER_FRAMES[frame_idx] .. " SnipRun: running…", "INFO", "SniprunVirtualTextOk")
+    M.spinner.notif_id = notif_id
+
+    M.spinner.timer = vim.uv.new_timer()
+    M.spinner.timer:start(
+        80,
+        80,
+        vim.schedule_wrap(function()
+            if not M.spinner.timer or not M.spinner.notif_id then
+                return
+            end
+            frame_idx = (frame_idx % #SPINNER_FRAMES) + 1
+            local elapsed = (vim.uv.hrtime() - start) / 1e9
+            pcall(MiniNotify.update, M.spinner.notif_id, {
+                msg = SPINNER_FRAMES[frame_idx] .. " SnipRun: running… " .. fmt_elapsed(elapsed),
+            })
+        end)
+    )
+end
+
+-- Stop the spinner and remove its notification.
+function M.spinner_stop()
+    if M.spinner.timer then
+        M.spinner.timer:stop()
+        M.spinner.timer:close()
+        M.spinner.timer = nil
+    end
+    if M.spinner.notif_id then
+        pcall(MiniNotify.remove, M.spinner.notif_id)
+        M.spinner.notif_id = nil
+    end
+end
+
 function M.fw_open(row, column, message, ok, temp)
+    M.spinner_stop()
     M.fw_close()
 
     local hl_ok = "SniprunFloatingWinOk"
     local hl_err = "SniprunFloatingWinErr"
     local hl = ok and hl_ok or hl_err
 
-    local namespace_id = vim.api.nvim_create_namespace(NAMESPACE)
+    local namespace_id = get_ns()
 
     local w = 0
     local h = 0
@@ -97,6 +169,7 @@ function M.term_open()
 end
 
 function M.write_to_term(message, ok)
+    M.spinner_stop()
     M.term_open()
 
     if ok then
@@ -108,31 +181,20 @@ function M.write_to_term(message, ok)
     -- Get the window information, including width and number of columns
     -- occupied by foldcolumn, signcolumn, and line number columns.
     local wininfo = vim.fn.getwininfo(M.term.window_handle)[1]
-
-    -- The number of dashes to display before and after the message is half of
-    -- the window screen minus the length of the message and the two spaces on
-    -- each side.
     local numdashes = (wininfo.width - wininfo.textoff - status:len() - 4) / 2
-    -- If the status message is not even, then 'numdashes' will be a float, and
-    -- the header has wrong number of dashes. So we round it down as the prefix,
-    -- and up for the suffix.
-
     local header_prefix = string.rep("-", math.floor(numdashes))
     local header_suffix = string.rep("-", math.ceil(numdashes))
 
-    -- It's valid for the message to contain null characters per the neovim
-    -- specification, so we try to avoid performing string operations on it by
-    -- calling nvim_chan_send miltiple times.
     vim.api.nvim_chan_send(M.term.chan, "  " .. header_prefix .. status .. header_suffix .. "\n")
     vim.api.nvim_chan_send(M.term.chan, message)
     vim.api.nvim_chan_send(M.term.chan, "\n")
 end
 
 function M.close_all()
+    M.spinner_stop()
     M.fw_close()
     M.clear_virtual_text()
     M.term_close()
-
     M.close_api()
 end
 
@@ -149,9 +211,7 @@ function M.fw_close()
 end
 
 function M.clear_virtual_text()
-    vim.cmd(
-        "let sniprun_namespace_id = nvim_create_namespace('sniprun')\n call nvim_buf_clear_namespace(0,sniprun_namespace_id, 0 ,-1)"
-    )
+    pcall(vim.api.nvim_buf_clear_namespace, 0, get_ns(), 0, -1)
 end
 
 function M.term_close()
@@ -170,9 +230,8 @@ function M.term_close()
 end
 
 function M.display_nvim_notify(message, ok)
-    -- ok is a boolean variable for the status (true= ok, false= error)
-    --
-    -- test if nvim_notify is availablea
+    M.spinner_stop()
+    -- test if nvim_notify is available
     if pcall(function()
         require("notify")
     end) then
@@ -195,10 +254,12 @@ function M.display_nvim_notify(message, ok)
 end
 
 function M.display_virt_text(ns, line, message, highlight)
+    M.spinner_stop()
     vim.api.nvim_buf_set_extmark(0, ns, line, -1, { virt_text = { { message, highlight } } })
 end
 
 function M.display_virt_line(ns, line_pos, message, highlight)
+    M.spinner_stop()
     local virt_lines = {}
     for line in message:gmatch("([^\n]*)\n?") do
         table.insert(virt_lines, { { line, highlight } })
